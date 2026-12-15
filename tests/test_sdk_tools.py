@@ -44,6 +44,19 @@ def test_sdk_registration_loads_manifest_provider_and_both_tools(monkeypatch):
     assert any(f.filename == "icon.png" for f in reg.files)
 
 
+# ---- remote debugging is read from .env, like the SDK does ----
+
+@pytest.mark.parametrize("env_file,expected", [("INSTALL_METHOD=remote\n", True), ("INSTALL_METHOD=local\n", False), (None, False)])
+def test_loopback_follows_install_method_in_dot_env(monkeypatch, tmp_path, env_file, expected):
+    """Regression: Dify Cloud remote debugging sets INSTALL_METHOD in .env, which the SDK does not export."""
+    from tools._client import loopback_allowed_by_default
+    monkeypatch.delenv("INSTALL_METHOD", raising=False)
+    monkeypatch.chdir(tmp_path)
+    if env_file:
+        (tmp_path / ".env").write_text(env_file, encoding="utf-8")
+    assert loopback_allowed_by_default() is expected
+
+
 # ---- failures never allow (no service needed) ----
 
 UNREACHABLE = {"check_service_url": "http://127.0.0.1:9", "check_service_token": "t" * 40}

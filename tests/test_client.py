@@ -155,8 +155,9 @@ def test_url_rules(url, ok):
             normalise_base_url(url)
 
 
-def test_loopback_only_when_running_on_the_developer_machine(monkeypatch):
+def test_loopback_only_when_running_on_the_developer_machine(monkeypatch, tmp_path):
     assert normalise_base_url("http://127.0.0.1:4100", allow_loopback=True) == "http://127.0.0.1:4100"
+    monkeypatch.chdir(tmp_path)   # away from any developer .env
     monkeypatch.delenv("INSTALL_METHOD", raising=False)
     with pytest.raises(CheckServiceError, match="loopback"):
         CheckClient("http://127.0.0.1:4100", TOKEN)

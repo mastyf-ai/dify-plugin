@@ -52,8 +52,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def loopback_allowed_by_default() -> bool:
-    """Loopback is only meaningful when the plugin runs on the developer's own machine (remote debugging)."""
-    return os.environ.get("INSTALL_METHOD", "").strip().lower() == "remote"
+    """Loopback is only meaningful when the plugin runs on the developer's own machine (remote debugging).
+    Read the install method the way the SDK does: the environment first, then the plugin's .env file
+    (the SDK reads .env without exporting it to the environment)."""
+    try:
+        from dify_plugin import DifyPluginEnv
+        method = DifyPluginEnv().INSTALL_METHOD.value
+    except Exception:   # noqa: BLE001 - SDK missing or unreadable settings: fall back to the environment
+        method = os.environ.get("INSTALL_METHOD", "")
+    return str(method).strip().lower() == "remote"
 
 
 def _ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
