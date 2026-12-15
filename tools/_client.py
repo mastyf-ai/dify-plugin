@@ -2,8 +2,14 @@
 
 Security rules:
 - The token is sent only to the URL the user configured, never echoed in errors or logs.
-- HTTPS is required unless the host is local or private (localhost, a private IP, or a single-label Docker host).
+- HTTPS is required unless the host is private (a private IP or a single-label Docker/Kubernetes host).
+- Never to link-local or cloud metadata addresses, or to addresses that can't host a service; the host
+  name is resolved and every address checked before each request (unless a configured proxy, such as
+  Dify's SSRF proxy, makes the connection and applies its own policy).
+- Never to loopback: inside Dify, 127.0.0.1 is the plugin's own runtime. Allowed only when the plugin
+  runs on the developer's machine (Dify remote debugging, INSTALL_METHOD=remote).
 - Redirects are never followed, so the token can't be forwarded elsewhere.
+- Error messages are fixed texts: nothing from a response body is shown, except a decision's reason.
 - Every failure raises CheckServiceError; callers treat it as "not allowed" (fail closed).
 """
 from __future__ import annotations
@@ -12,7 +18,9 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import secrets
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +28,12 @@ from typing import Any
 
 DEFAULT_TIMEOUT = 10.0
 MAX_BODY_BYTES = 2 * 1024 * 1024   # the check service's default request limit
+MAX_REASON_CHARS = 500
+
+# Cloud metadata endpoints outside the link-local range (AWS IPv6, Alibaba Cloud).
+_METADATA = {ipaddress.ip_address("fd00:ec2::254"), ipaddress.ip_address("100.100.100.200")}
+# 0.0.0.0/8 means "this host" and can reach local services on Linux.
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 
 
 class CheckServiceError(Exception):
@@ -34,34 +48,90 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _is_private_host(host: str) -> bool:
-    if host in ("localhost",) or "." not in host:   # single-label names: Docker Compose services, k8s short names
-        return True
+def loopback_allowed_by_default() -> bool:
+    """Loopback is only meaningful when the plugin runs on the developer's own machine (remote debugging)."""
+    return os.environ.get("INSTALL_METHOD", "").strip().lower() == "remote"
+
+
+def _ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(host.strip("[]").split("%", 1)[0])
     except ValueError:
-        return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    return ip
 
 
-def normalise_base_url(url: str) -> str:
+def _refusal(ip, allow_loopback: bool) -> str | None:
+    """Why this address can't be a check service, or None if it can."""
+    if ip in _METADATA or ip.is_link_local:
+        return "The check service URL points at a link-local or cloud metadata address, which is not allowed."
+    if ip.is_unspecified or ip.is_multicast or ip.is_reserved or ip in _THIS_NETWORK:
+        return "The check service URL points at an address that can't host a service."
+    if ip.is_loopback and not allow_loopback:
+        return ("The check service URL points at this machine (loopback). Inside Dify that is the plugin's own "
+                "runtime, not your service: use the address of the machine or container that runs it.")
+    return None
+
+
+def _is_private_host(host: str) -> bool:
+    if host == "localhost" or "." not in host:   # single-label names: Docker Compose services, k8s short names
+        return True
+    ip = _ip(host)
+    return bool(ip and (ip.is_loopback or ip.is_private))
+
+
+def normalise_base_url(url: str, allow_loopback: bool = False) -> str:
     """Validate the configured service URL and return it without a trailing slash."""
     url = (url or "").strip()
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise CheckServiceError("The check service URL must start with https:// (or http:// for a local or private address).")
+        raise CheckServiceError("The check service URL must start with https:// (or http:// for a private address).")
     if parts.username or parts.password:
         raise CheckServiceError("Put the token in the token field, not in the URL.")
     if parts.query or parts.fragment:
         raise CheckServiceError("The check service URL must not contain a query string or fragment.")
-    if parts.scheme == "http" and not _is_private_host(parts.hostname):
+    host = parts.hostname
+    if host == "localhost" or host.endswith(".localhost"):
+        if not allow_loopback:
+            raise CheckServiceError(_refusal(ipaddress.ip_address("127.0.0.1"), False))
+    elif (ip := _ip(host)) is not None and (why := _refusal(ip, allow_loopback)):
+        raise CheckServiceError(why)
+    if parts.scheme == "http" and not _is_private_host(host):
         raise CheckServiceError("Use https:// for a check service on a public address, so the token is never sent in clear text.")
     return url.rstrip("/")
 
 
+def _uses_proxy(scheme: str, host: str) -> bool:
+    proxies = urllib.request.getproxies()
+    return bool(proxies.get(scheme)) and not urllib.request.proxy_bypass(host)
+
+
+def check_destination(base_url: str, allow_loopback: bool) -> None:
+    """Resolve the host and refuse if any address is one the service can't be at. Called before every request,
+    so a name that later resolves somewhere else is caught. A configured proxy applies its own policy instead."""
+    parts = urllib.parse.urlsplit(base_url)
+    if _uses_proxy(parts.scheme, parts.hostname):
+        return
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, OSError):
+        raise CheckServiceError("Could not reach the Mastyf check service. Check the URL and that the service is running.") from None
+    for info in infos:
+        ip = _ip(str(info[4][0]))
+        if ip is None:
+            continue
+        why = _refusal(ip, allow_loopback)
+        if why:
+            raise CheckServiceError(why)
+
+
 class CheckClient:
-    def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT):
-        self.base = normalise_base_url(base_url)
+    def __init__(self, base_url: str, token: str, timeout: float = DEFAULT_TIMEOUT, allow_loopback: bool | None = None):
+        self.allow_loopback = loopback_allowed_by_default() if allow_loopback is None else allow_loopback
+        self.base = normalise_base_url(base_url, self.allow_loopback)
         self.token = (token or "").strip()
         if not self.token:
             raise CheckServiceError("The check service token is missing.")
@@ -69,6 +139,7 @@ class CheckClient:
 
     # ---- requests ----
     def _request(self, method: str, path: str, body: dict | None = None, auth: bool = True) -> dict:
+        check_destination(self.base, self.allow_loopback)
         data = None
         headers = {"Accept": "application/json", "User-Agent": "mastyf-dify-plugin"}
         if body is not None:
@@ -105,11 +176,7 @@ class CheckClient:
         if e.code == 413:
             return "This input is larger than the check service accepts."
         if e.code == 400:
-            try:
-                msg = json.loads(e.read().decode("utf-8")).get("error")
-            except Exception:   # noqa: BLE001
-                msg = None
-            return f"The check service could not read the request: {msg}" if msg else "The check service could not read the request."
+            return "The check service could not read the request (HTTP 400); see the service's log for the reason."
         return f"The check failed on the service (HTTP {e.code}); treat the call as not checked."
 
     # ---- API ----
@@ -148,4 +215,7 @@ class CheckClient:
     def _verdict(v: dict) -> dict:
         if v.get("decision") not in ("allow", "block", "redact"):
             raise CheckServiceError("The check service returned no decision; treat the call as not checked.")
+        for key in ("reason", "rule", "id"):
+            if v.get(key) is not None:
+                v[key] = str(v[key])[:MAX_REASON_CHARS]
         return v

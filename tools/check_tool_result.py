@@ -28,9 +28,11 @@ class CheckToolResultTool(Tool):
             args = parse_arguments(tool_parameters.get("arguments")) if tool_parameters.get("arguments") else None
             v = client_from(self.runtime.credentials).check_result(
                 name, result, arguments=args, server=(tool_parameters.get("server_name") or None))
+            if v["decision"] == "redact" and v.get("result") is None:
+                raise CheckServiceError("The check service asked to redact the result but sent no cleaned result.")
         except CheckServiceError as e:
             v = not_checked(str(e))
-        s = summary(v)
+        s = summary(v, allowed_decisions=("allow", "redact"))
 
         if s["decision"] == "allow":
             safe = text_result(result)

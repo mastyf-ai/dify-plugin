@@ -11,6 +11,9 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# Tests run on a developer machine, like Dify remote debugging, so loopback test servers are reachable.
+# Tests of the loopback refusal clear this or pass allow_loopback=False.
+os.environ["INSTALL_METHOD"] = "remote"
 
 from tools._client import CheckClient, CheckServiceError  # noqa: E402
 

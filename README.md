@@ -20,28 +20,40 @@ You need the service running somewhere your Dify plugins can reach:
 
 - **Dify Cloud:** plugins run on Dify's servers, so the service needs a public **https** address.
 - **Self-hosted Dify:** the service can sit on the same private network, for example
-  `http://mastyf-check:4100` in the same Docker network. Plain `http://` is accepted only for
-  `localhost`, private IP addresses and single-word host names.
+  `http://mastyf-check:4100` on Dify's Docker network. Plain `http://` is accepted only for
+  private IP addresses and single-word host names.
 
-Pick a token of 32 characters or more, for example `openssl rand -hex 32`. Then do either of these.
+The plugin refuses link-local and cloud metadata addresses, and loopback (`localhost`,
+`127.0.0.1`): inside Dify, loopback is the plugin's own runtime, not your machine.
 
-**Docker**, built from the open-source repository:
+Pick a token of 32 characters or more, for example `openssl rand -hex 32`. Then build the image
+from the open-source repository:
 
 ```bash
 git clone https://github.com/mastyf-ai/mastyf.ai.git && cd mastyf.ai
 docker build -f packages/check/Dockerfile -t mastyf-check .
-docker run -d --name mastyf-check -e MASTYF_CHECK_TOKEN=<your token> -p 127.0.0.1:4100:4100 mastyf-check
 ```
 
-**Node 20 or later:**
+**Self-hosted Dify (Docker Compose):** join Dify's network (named `docker_default` when Dify
+runs from its `docker/` folder; `docker network ls` shows it), and use
+`http://mastyf-check:4100` as the URL:
 
 ```bash
-MASTYF_CHECK_TOKEN=<your token> npx @mastyf_ai/check serve --host 0.0.0.0 --port 4100
+docker run -d --name mastyf-check --network docker_default -e MASTYF_CHECK_TOKEN=<your token> mastyf-check
 ```
 
-The service only listens beyond `127.0.0.1` when a token is set. For Dify Cloud, put it behind a
-reverse proxy that serves https (Caddy, nginx, a cloud load balancer), and open the port only to
-the network Dify connects from.
+**Dify Cloud:** run it on a server, publish the port only on that server's loopback, and put a
+reverse proxy that serves https in front (Caddy, nginx or a cloud load balancer):
+
+```bash
+docker run -d --name mastyf-check -e MASTYF_CHECK_TOKEN=<your token> -p 127.0.0.1:4100:4100 mastyf-check
+# Caddyfile:  checks.example.com { reverse_proxy 127.0.0.1:4100 }
+```
+
+Without Docker, with Node 20 or later:
+`MASTYF_CHECK_TOKEN=<your token> npx @mastyf_ai/check serve --host 0.0.0.0 --port 4100`.
+The service only listens beyond `127.0.0.1` when a token is set; open its port only to the
+network Dify connects from.
 
 Options: `--policy <file>` uses your own rules instead of the default set, and `--mode observe`
 reports what would be blocked without blocking it.
@@ -84,8 +96,8 @@ Both tools return a short text for the model, the full JSON, and these variables
 
 | Variable | Meaning |
 |---|---|
-| `allowed` | `true` only when the check ran and allowed it (a `redact` counts as allowed, using the cleaned text) |
-| `decision` | `allow`, `block`, `redact` (results only), or `error` |
+| `allowed` | `true` only when the check ran and allowed it. For a result, `redact` counts as allowed, using only `safe_result`; for a call, `redact` is not allowed (the call would run with its original arguments) |
+| `decision` | `allow`, `block`, `redact`, or `error` |
 | `reason` | why, in plain words; never the matched secret itself |
 | `rule` | the rule that decided |
 | `check_id` | the ID to look for in your service's logs |

@@ -31,10 +31,12 @@ def not_checked(reason: str) -> dict[str, Any]:
     return {"decision": "error", "reason": reason, "id": ""}
 
 
-def summary(v: dict[str, Any]) -> dict[str, Any]:
+def summary(v: dict[str, Any], allowed_decisions: tuple[str, ...]) -> dict[str, Any]:
+    """`allowed_decisions` is per tool: a call is allowed only on "allow" (it would run with its original
+    arguments); a result is also allowed on "redact", because only the cleaned result is passed on."""
     decision = v.get("decision", "error")
     return {
-        "allowed": decision in ("allow", "redact"),
+        "allowed": decision in allowed_decisions,
         "decision": decision,
         "reason": v.get("reason") or "",
         "rule": v.get("rule") or "",

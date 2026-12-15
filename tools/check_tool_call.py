@@ -23,7 +23,7 @@ class CheckToolCallTool(Tool):
                 name, args, server=(tool_parameters.get("server_name") or None))
         except CheckServiceError as e:
             v = not_checked(str(e))
-        s = summary(v)
+        s = summary(v, allowed_decisions=("allow",))
 
         if s["decision"] == "allow" and s["observed"]:
             text = f"ALLOWED (observe mode): `{name}` may run. In block mode Mastyf would stop it: {s['reason'] or s['rule']}."
@@ -32,6 +32,9 @@ class CheckToolCallTool(Tool):
         elif s["decision"] == "block":
             text = (f"BLOCKED by Mastyf: {s['reason'] or 'this call breaks your policy'}"
                     f"{' (rule ' + s['rule'] + ')' if s['rule'] else ''}. Do not run this tool call.")
+        elif s["decision"] == "redact":
+            text = (f"NOT ALLOWED AS IS: Mastyf flagged sensitive content in the arguments of `{name}` "
+                    f"({s['reason'] or s['rule'] or 'redact'}). Do not run this tool call with these arguments.")
         else:
             text = f"NOT CHECKED: {s['reason']} Do not run this tool call until it can be checked."
 

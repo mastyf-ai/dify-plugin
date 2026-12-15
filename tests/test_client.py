@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,13 +12,14 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tools import _client  # noqa: E402
 from tools._client import CheckClient, CheckServiceError, normalise_base_url  # noqa: E402
 
 TOKEN = "t" * 40
 
 
 class Fake(BaseHTTPRequestHandler):
-    mode = "ok"   # ok | badproof | redirect | 500 | nodecision
+    mode = "ok"   # ok | badproof | redirect | 500 | 400 | nodecision | longreason
     seen = []
 
     def log_message(self, *a):
@@ -47,6 +49,10 @@ class Fake(BaseHTTPRequestHandler):
             return self._send(307, {}, {"Location": "http://127.0.0.1:9/elsewhere"})
         if Fake.mode == "500":
             return self._send(500, {"error": "the check failed; treat the call as not checked"})
+        if Fake.mode == "400":
+            return self._send(400, {"error": "INTERNAL-DETAIL-FROM-SOME-OTHER-SERVICE"})
+        if Fake.mode == "longreason":
+            return self._send(200, {"decision": "block", "reason": "r" * 5000, "id": "c3"})
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             return self._send(401, {"error": "missing or wrong token"})
         if Fake.mode == "nodecision":
@@ -118,15 +124,28 @@ def test_oversized_input_is_refused_before_sending(server):
 @pytest.mark.parametrize("url,ok", [
     ("https://checks.example.com", True),
     ("https://checks.example.com/", True),
-    ("http://localhost:4100", True),
-    ("http://127.0.0.1:4100", True),
     ("http://10.0.3.7:4100", True),
+    ("http://192.168.1.20:4100", True),
     ("http://mastyf-check:4100", True),           # Docker Compose service name
     ("http://checks.example.com", False),          # token in clear text over the internet
     ("https://user:pw@checks.example.com", False),
     ("https://checks.example.com/?x=1", False),
     ("ftp://checks.example.com", False),
     ("", False),
+    # never a check service: loopback (inside Dify), link-local, metadata, unspecified, multicast
+    ("http://localhost:4100", False),
+    ("http://127.0.0.1:4100", False),
+    ("http://[::1]:4100", False),
+    ("https://app.localhost", False),
+    ("http://169.254.169.254", False),             # AWS / GCP / Azure metadata
+    ("https://169.254.169.254/latest", False),
+    ("http://[fd00:ec2::254]", False),              # AWS metadata over IPv6
+    ("https://100.100.100.200", False),             # Alibaba Cloud metadata
+    ("http://[::ffff:169.254.169.254]", False),     # IPv4-mapped IPv6
+    ("http://[fe80::1]:4100", False),
+    ("http://0.0.0.0:4100", False),
+    ("http://0.1.2.3:4100", False),
+    ("https://224.0.0.1", False),
 ])
 def test_url_rules(url, ok):
     if ok:
@@ -134,3 +153,61 @@ def test_url_rules(url, ok):
     else:
         with pytest.raises(CheckServiceError):
             normalise_base_url(url)
+
+
+def test_loopback_only_when_running_on_the_developer_machine(monkeypatch):
+    assert normalise_base_url("http://127.0.0.1:4100", allow_loopback=True) == "http://127.0.0.1:4100"
+    monkeypatch.delenv("INSTALL_METHOD", raising=False)
+    with pytest.raises(CheckServiceError, match="loopback"):
+        CheckClient("http://127.0.0.1:4100", TOKEN)
+    monkeypatch.setenv("INSTALL_METHOD", "local")      # installed in Dify
+    with pytest.raises(CheckServiceError, match="loopback"):
+        CheckClient("http://localhost:4100", TOKEN)
+    monkeypatch.setenv("INSTALL_METHOD", "remote")     # Dify remote debugging on the developer's machine
+    assert CheckClient("http://127.0.0.1:4100", TOKEN).allow_loopback is True
+
+
+def _resolve_to(monkeypatch, address):
+    monkeypatch.setattr(_client.urllib.request, "getproxies", lambda: {})
+    calls = []
+
+    def fake_getaddrinfo(host, port, *a, **kw):
+        calls.append(host)
+        return [(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+    monkeypatch.setattr(_client.socket, "getaddrinfo", fake_getaddrinfo)
+    opened = []
+    monkeypatch.setattr(_client._OPENER, "open", lambda *a, **kw: opened.append(a) or (_ for _ in ()).throw(AssertionError("sent")))
+    return calls, opened
+
+
+@pytest.mark.parametrize("address", ["169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254", "127.0.0.1", "0.0.0.0"])
+def test_a_name_resolving_to_a_refused_address_gets_no_request(monkeypatch, address):
+    calls, opened = _resolve_to(monkeypatch, address)
+    c = CheckClient("https://metadata.example.com", TOKEN, allow_loopback=False)
+    for call in (c.verify, lambda: c.check_call("x", {})):
+        with pytest.raises(CheckServiceError):
+            call()
+    assert calls and not opened
+
+
+def test_a_name_that_does_not_resolve_fails_closed(monkeypatch):
+    monkeypatch.setattr(_client.urllib.request, "getproxies", lambda: {})
+
+    def fail(*a, **kw):
+        raise socket.gaierror("no such host")
+    monkeypatch.setattr(_client.socket, "getaddrinfo", fail)
+    with pytest.raises(CheckServiceError, match="Could not reach"):
+        CheckClient("https://nowhere.example.com", TOKEN).check_call("x", {})
+
+
+def test_error_bodies_are_never_shown(server):
+    Fake.mode = "400"
+    with pytest.raises(CheckServiceError) as e:
+        CheckClient(server, TOKEN).check_call("x", {})
+    assert "INTERNAL-DETAIL" not in str(e.value) and "HTTP 400" in str(e.value)
+
+
+def test_a_long_reason_is_capped(server):
+    Fake.mode = "longreason"
+    v = CheckClient(server, TOKEN).check_call("x", {})
+    assert v["decision"] == "block" and len(v["reason"]) == _client.MAX_REASON_CHARS

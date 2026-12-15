@@ -84,6 +84,40 @@ def test_errors_never_echo_the_token():
     assert secret not in repr(js)
 
 
+# ---- redact: allowed for results (cleaned text only), never for calls ----
+
+class StubClient:
+    def __init__(self, verdict):
+        self.verdict = verdict
+
+    def check_call(self, *a, **kw):
+        return dict(self.verdict)
+
+    def check_result(self, *a, **kw):
+        return dict(self.verdict)
+
+
+def test_a_redact_on_a_call_is_not_allowed(monkeypatch):
+    import tools.check_tool_call as m
+    monkeypatch.setattr(m, "client_from", lambda c: StubClient({"decision": "redact", "reason": "a secret in the arguments", "id": "r1"}))
+    text, _, var = run(CheckToolCallTool, UNREACHABLE, {"tool_name": "send_email", "arguments": '{"body": "key"}'})
+    assert var["allowed"] is False and var["decision"] == "redact" and text.startswith("NOT ALLOWED AS IS")
+
+
+def test_a_redact_on_a_result_passes_only_the_cleaned_text(monkeypatch):
+    import tools.check_tool_result as m
+    monkeypatch.setattr(m, "client_from", lambda c: StubClient({"decision": "redact", "result": "key=[REDACTED]", "id": "r2"}))
+    _, _, var = run(CheckToolResultTool, UNREACHABLE, {"tool_name": "read_file", "result": "key=sk-live-123"})
+    assert var["allowed"] is True and var["safe_result"] == "key=[REDACTED]"
+
+
+def test_a_redact_without_a_cleaned_result_is_not_allowed(monkeypatch):
+    import tools.check_tool_result as m
+    monkeypatch.setattr(m, "client_from", lambda c: StubClient({"decision": "redact", "id": "r3"}))
+    _, _, var = run(CheckToolResultTool, UNREACHABLE, {"tool_name": "read_file", "result": "key=sk-live-123"})
+    assert var["allowed"] is False and var["decision"] == "error" and var["safe_result"] == ""
+
+
 # ---- against the real check service ----
 
 def creds(url):
