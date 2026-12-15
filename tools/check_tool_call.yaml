@@ -1,0 +1,62 @@
+identity:
+  name: check_tool_call
+  author: mastyf-ai
+  label:
+    en_US: Check tool call
+    zh_Hans: 检查工具调用
+description:
+  human:
+    en_US: Before a tool runs, ask your Mastyf check service whether the call is allowed by your rules (credential files, data leaving, shell injection, SSRF and more).
+    zh_Hans: 在工具执行前，询问您的 Mastyf 检查服务该调用是否符合您的规则（凭据文件、数据外传、命令注入、SSRF 等）。
+  llm: Call this BEFORE running any other tool that reads files, runs commands, queries databases, fetches URLs or sends data. Pass the name of the tool you are about to call and its arguments as a JSON object. If the answer is not ALLOWED, do not run that tool call.
+extra:
+  python:
+    source: tools/check_tool_call.py
+parameters:
+  - name: tool_name
+    type: string
+    required: true
+    form: llm
+    label:
+      en_US: Tool name
+      zh_Hans: 工具名称
+    human_description:
+      en_US: The name of the tool the agent is about to call, for example read_file.
+      zh_Hans: 智能体即将调用的工具名称，例如 read_file。
+    llm_description: Exact name of the tool you are about to call.
+  - name: arguments
+    type: string
+    required: false
+    form: llm
+    label:
+      en_US: Arguments (JSON)
+      zh_Hans: 参数（JSON）
+    human_description:
+      en_US: 'The call''s arguments as a JSON object, for example {"path": "README.md"}.'
+      zh_Hans: '调用参数（JSON 对象），例如 {"path": "README.md"}。'
+    llm_description: The exact arguments you will pass to that tool, as a JSON object string.
+  - name: server_name
+    type: string
+    required: false
+    form: form
+    label:
+      en_US: MCP server name
+      zh_Hans: MCP 服务器名称
+    human_description:
+      en_US: Optional. The MCP server the tool belongs to, so server-specific rules apply.
+      zh_Hans: 可选。工具所属的 MCP 服务器，以便应用针对该服务器的规则。
+output_schema:
+  type: object
+  properties:
+    allowed:
+      type: boolean
+      description: True only when the check ran and the call may run.
+    decision:
+      type: string
+      description: allow, block, or error (the check could not run; treat as not allowed).
+    reason:
+      type: string
+    rule:
+      type: string
+    check_id:
+      type: string

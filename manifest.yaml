@@ -1,0 +1,38 @@
+version: 0.0.1
+type: plugin
+author: mastyf-ai
+name: mastyf
+label:
+  en_US: Mastyf
+  zh_Hans: Mastyf
+description:
+  en_US: Check an agent's tool calls before they run, and tool results before the model reads them, against your own Mastyf rules. Runs on your own check service; nothing is sent to Mastyf.
+  zh_Hans: 在工具调用执行前、以及模型读取工具结果前，用您自己的 Mastyf 规则进行检查。检查服务由您自行部署，任何数据都不会发送给 Mastyf。
+created_at: "2026-12-15T00:00:00Z"
+icon: icon.png
+resource:
+  memory: 268435456
+  permission:
+    tool:
+      enabled: true
+    model:
+      enabled: false
+plugins:
+  tools:
+    - provider/mastyf.yaml
+privacy: PRIVACY.md
+repo: https://github.com/mastyf-ai/dify-plugin
+contact: mastyf.support@gmail.com
+tags:
+  - utilities
+  - agent
+meta:
+  version: 0.0.1
+  minimum_dify_version: 1.7.0
+  arch:
+    - amd64
+    - arm64
+  runner:
+    language: python
+    version: "3.12"
+    entrypoint: main

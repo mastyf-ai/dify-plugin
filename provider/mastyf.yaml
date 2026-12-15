@@ -1,0 +1,45 @@
+identity:
+  name: mastyf
+  author: mastyf-ai
+  label:
+    en_US: Mastyf
+    zh_Hans: Mastyf
+  description:
+    en_US: Policy checks for AI agent tool calls and tool results, run by your own Mastyf check service (free, open source).
+    zh_Hans: 针对 AI 智能体工具调用与工具结果的策略检查，由您自行部署的 Mastyf 检查服务执行（免费、开源）。
+  icon: icon.png
+  tags:
+    - utilities
+credentials_for_provider:
+  check_service_url:
+    type: text-input
+    required: true
+    label:
+      en_US: Check service URL
+      zh_Hans: 检查服务地址
+    placeholder:
+      en_US: https://checks.example.com  (or http://mastyf-check:4100 on a private network)
+      zh_Hans: https://checks.example.com（私有网络可用 http://mastyf-check:4100）
+    help:
+      en_US: Where your Mastyf check service runs. Start one with `npx @mastyf_ai/check serve` (Node 20+) or the Docker image built from github.com/mastyf-ai/mastyf.ai (packages/check). Use https:// for any public address.
+      zh_Hans: 您的 Mastyf 检查服务地址。可通过 `npx @mastyf_ai/check serve`（Node 20+）或基于 github.com/mastyf-ai/mastyf.ai（packages/check）构建的 Docker 镜像启动。公网地址请使用 https://。
+    url: https://github.com/mastyf-ai/dify-plugin#set-up-the-check-service
+  check_service_token:
+    type: secret-input
+    required: true
+    label:
+      en_US: Check service token
+      zh_Hans: 检查服务令牌
+    placeholder:
+      en_US: The MASTYF_CHECK_TOKEN your service was started with (32+ characters)
+      zh_Hans: 启动服务时设置的 MASTYF_CHECK_TOKEN（至少 32 个字符）
+    help:
+      en_US: The plugin first confirms the service holds this token without sending it, then sends it only to the URL above.
+      zh_Hans: 插件会先在不发送令牌的情况下确认服务持有该令牌，之后只会把令牌发送到上面的地址。
+    url: https://github.com/mastyf-ai/dify-plugin#set-up-the-check-service
+extra:
+  python:
+    source: provider/mastyf.py
+tools:
+  - tools/check_tool_call.yaml
+  - tools/check_tool_result.yaml
