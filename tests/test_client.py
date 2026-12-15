@@ -167,27 +167,63 @@ def test_loopback_only_when_running_on_the_developer_machine(monkeypatch):
     assert CheckClient("http://127.0.0.1:4100", TOKEN).allow_loopback is True
 
 
-def _resolve_to(monkeypatch, address):
+def _resolve_to(monkeypatch, *addresses, port=None):
+    """Make every DNS lookup answer `addresses`; record lookups and socket connects."""
     monkeypatch.setattr(_client.urllib.request, "getproxies", lambda: {})
-    calls = []
+    lookups, connects = [], []
+    real_socket = socket.socket
 
-    def fake_getaddrinfo(host, port, *a, **kw):
-        calls.append(host)
-        return [(socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+    def fake_getaddrinfo(host, p, *a, **kw):
+        lookups.append(host)
+        return [(socket.AF_INET6 if ":" in a_ else socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                 (a_, port or p, 0, 0) if ":" in a_ else (a_, port or p)) for a_ in addresses]
+
+    class RecordingSocket(real_socket):
+        def connect(self, addr):
+            connects.append(addr)
+            return super().connect(addr)
     monkeypatch.setattr(_client.socket, "getaddrinfo", fake_getaddrinfo)
-    opened = []
-    monkeypatch.setattr(_client._OPENER, "open", lambda *a, **kw: opened.append(a) or (_ for _ in ()).throw(AssertionError("sent")))
-    return calls, opened
+    monkeypatch.setattr(_client.socket, "socket", RecordingSocket)
+    return lookups, connects
 
 
-@pytest.mark.parametrize("address", ["169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254", "127.0.0.1", "0.0.0.0"])
-def test_a_name_resolving_to_a_refused_address_gets_no_request(monkeypatch, address):
-    calls, opened = _resolve_to(monkeypatch, address)
+@pytest.mark.parametrize("address", ["169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254", "127.0.0.1",
+                                     "0.0.0.0", "2002:a9fe:a9fe::1", "64:ff9b::a9fe:a9fe", "2001:0:4136:e378::1"])
+def test_a_name_resolving_to_a_refused_address_gets_no_connection(monkeypatch, address):
+    lookups, connects = _resolve_to(monkeypatch, address)
     c = CheckClient("https://metadata.example.com", TOKEN, allow_loopback=False)
     for call in (c.verify, lambda: c.check_call("x", {})):
         with pytest.raises(CheckServiceError):
             call()
-    assert calls and not opened
+    assert lookups and not connects
+
+
+def test_one_bad_address_among_good_ones_is_refused(monkeypatch):
+    lookups, connects = _resolve_to(monkeypatch, "93.184.216.34", "169.254.169.254")
+    with pytest.raises(CheckServiceError, match="metadata"):
+        CheckClient("https://mixed.example.com", TOKEN).check_call("x", {})
+    assert not connects
+
+
+def test_the_connection_goes_to_the_checked_address_with_one_lookup(monkeypatch, server):
+    """No second DNS lookup between check and connect (DNS rebinding): the name is resolved once per request
+    and the socket connects to exactly that address."""
+    port = int(server.rsplit(":", 1)[1])
+    lookups, connects = _resolve_to(monkeypatch, "127.0.0.1", port=port)
+    c = CheckClient(f"http://mastyf-check:{port}", TOKEN, allow_loopback=True)
+    assert c.check_call("read_file", {"path": "README.md"})["decision"] == "allow"
+    assert lookups == ["mastyf-check"] and connects == [("127.0.0.1", port)]
+
+
+@pytest.mark.parametrize("url", ["http://[2002:a9fe:a9fe::1]", "http://[64:ff9b::a9fe:a9fe]",
+                                 "http://[64:ff9b:1::a9fe:a9fe]", "http://[2001:0:4136:e378::1]", "http://[fec0::1]"])
+def test_ipv4_hidden_in_ipv6_is_judged_as_ipv4(url):
+    with pytest.raises(CheckServiceError):
+        normalise_base_url(url)
+
+
+def test_nat64_of_a_public_address_is_allowed_over_https():
+    assert normalise_base_url("https://[64:ff9b::808:808]").startswith("https://")
 
 
 def test_a_name_that_does_not_resolve_fails_closed(monkeypatch):

@@ -3,9 +3,11 @@
 Security rules:
 - The token is sent only to the URL the user configured, never echoed in errors or logs.
 - HTTPS is required unless the host is private (a private IP or a single-label Docker/Kubernetes host).
-- Never to link-local or cloud metadata addresses, or to addresses that can't host a service; the host
-  name is resolved and every address checked before each request (unless a configured proxy, such as
-  Dify's SSRF proxy, makes the connection and applies its own policy).
+- Never to link-local or cloud metadata addresses, or to addresses that can't host a service (IPv4 carried
+  in IPv6 - mapped, 6to4, NAT64 - is judged as IPv4). The host name is resolved once per connection, every
+  address is checked, and the socket connects to a checked address: no second lookup, so no DNS rebinding.
+  HTTPS certificates are still verified against the host name. Through a configured proxy (such as
+  Dify's SSRF proxy) the proxy connects and applies its own policy.
 - Never to loopback: inside Dify, 127.0.0.1 is the plugin's own runtime. Allowed only when the plugin
   runs on the developer's machine (Dify remote debugging, INSTALL_METHOD=remote).
 - Redirects are never followed, so the token can't be forwarded elsewhere.
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import os
@@ -34,6 +37,9 @@ MAX_REASON_CHARS = 500
 _METADATA = {ipaddress.ip_address("fd00:ec2::254"), ipaddress.ip_address("100.100.100.200")}
 # 0.0.0.0/8 means "this host" and can reach local services on Linux.
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+# NAT64 prefixes embed an IPv4 address in the last 32 bits.
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_UNREACHABLE = "Could not reach the Mastyf check service. Check the URL and that the service is running."
 
 
 class CheckServiceError(Exception):
@@ -45,26 +51,31 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None   # urllib then raises HTTPError for the 3xx response
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
-
-
 def loopback_allowed_by_default() -> bool:
     """Loopback is only meaningful when the plugin runs on the developer's own machine (remote debugging)."""
     return os.environ.get("INSTALL_METHOD", "").strip().lower() == "remote"
 
 
 def _ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse an address; an IPv6 address that carries an IPv4 one (mapped, 6to4, NAT64) is judged by that IPv4."""
     try:
         ip = ipaddress.ip_address(host.strip("[]").split("%", 1)[0])
     except ValueError:
         return None
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        return ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return ip.ipv4_mapped
+        if ip.sixtofour:
+            return ip.sixtofour
+        if any(ip in net for net in _NAT64):
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip
 
 
 def _refusal(ip, allow_loopback: bool) -> str | None:
     """Why this address can't be a check service, or None if it can."""
+    if isinstance(ip, ipaddress.IPv6Address) and (ip.teredo or ip.is_site_local):
+        return "The check service URL points at an address that can't host a service."
     if ip in _METADATA or ip.is_link_local:
         return "The check service URL points at a link-local or cloud metadata address, which is not allowed."
     if ip.is_unspecified or ip.is_multicast or ip.is_reserved or ip in _THIS_NETWORK:
@@ -108,24 +119,88 @@ def _uses_proxy(scheme: str, host: str) -> bool:
     return bool(proxies.get(scheme)) and not urllib.request.proxy_bypass(host)
 
 
-def check_destination(base_url: str, allow_loopback: bool) -> None:
-    """Resolve the host and refuse if any address is one the service can't be at. Called before every request,
-    so a name that later resolves somewhere else is caught. A configured proxy applies its own policy instead."""
-    parts = urllib.parse.urlsplit(base_url)
-    if _uses_proxy(parts.scheme, parts.hostname):
-        return
+def safe_addresses(host: str, port: int, allow_loopback: bool) -> list[tuple[int, tuple]]:
+    """Resolve once and return (family, sockaddr) pairs, refusing if ANY address is one a service can't be at."""
     try:
-        infos = socket.getaddrinfo(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80),
-                                   proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError, OSError):
-        raise CheckServiceError("Could not reach the Mastyf check service. Check the URL and that the service is running.") from None
-    for info in infos:
-        ip = _ip(str(info[4][0]))
+        raise CheckServiceError(_UNREACHABLE) from None
+    out = []
+    for family, _type, _proto, _canon, sockaddr in infos:
+        ip = _ip(str(sockaddr[0]))
         if ip is None:
-            continue
+            raise CheckServiceError(_UNREACHABLE)
         why = _refusal(ip, allow_loopback)
         if why:
             raise CheckServiceError(why)
+        out.append((family, sockaddr))
+    if not out:
+        raise CheckServiceError(_UNREACHABLE)
+    return out
+
+
+def _connect_pinned(host: str, port: int, timeout, allow_loopback: bool) -> socket.socket:
+    """Connect to an address checked by safe_addresses: no second DNS lookup, so no rebinding in between."""
+    if timeout is socket._GLOBAL_DEFAULT_TIMEOUT:   # noqa: SLF001
+        timeout = DEFAULT_TIMEOUT
+    last: OSError | None = None
+    for family, sockaddr in safe_addresses(host, port, allow_loopback):
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect(sockaddr)
+            return sock
+        except OSError as e:
+            sock.close()
+            last = e
+    raise last or OSError("could not connect")
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *a, allow_loopback: bool = False, **kw):
+        super().__init__(*a, **kw)
+        self._allow_loopback = allow_loopback
+
+    def connect(self):
+        self.sock = _connect_pinned(self.host, self.port, self.timeout, self._allow_loopback)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *a, allow_loopback: bool = False, **kw):
+        super().__init__(*a, **kw)
+        self._allow_loopback = allow_loopback
+
+    def connect(self):
+        sock = _connect_pinned(self.host, self.port, self.timeout, self._allow_loopback)
+        # The certificate is still verified against the host name in the URL.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, allow_loopback: bool):
+        super().__init__()
+        self.allow_loopback = allow_loopback
+
+    def http_open(self, req):
+        return self.do_open(_PinnedHTTPConnection, req, allow_loopback=self.allow_loopback)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, allow_loopback: bool):
+        super().__init__()
+        self.allow_loopback = allow_loopback
+
+    def https_open(self, req):
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context, allow_loopback=self.allow_loopback)
+
+
+def _opener(scheme: str, host: str, allow_loopback: bool) -> urllib.request.OpenerDirector:
+    """Direct connections are pinned to checked addresses. Through a configured proxy (such as Dify's SSRF
+    proxy) the proxy makes the connection and applies its own policy."""
+    if _uses_proxy(scheme, host):
+        return urllib.request.build_opener(_NoRedirect)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
+                                       _PinnedHTTPHandler(allow_loopback), _PinnedHTTPSHandler(allow_loopback))
 
 
 class CheckClient:
@@ -139,7 +214,8 @@ class CheckClient:
 
     # ---- requests ----
     def _request(self, method: str, path: str, body: dict | None = None, auth: bool = True) -> dict:
-        check_destination(self.base, self.allow_loopback)
+        parts = urllib.parse.urlsplit(self.base)
+        opener = _opener(parts.scheme, parts.hostname, self.allow_loopback)
         data = None
         headers = {"Accept": "application/json", "User-Agent": "mastyf-dify-plugin"}
         if body is not None:
@@ -151,7 +227,7 @@ class CheckClient:
             headers["Authorization"] = f"Bearer {self.token}"
         req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_BODY_BYTES + 1)
         except urllib.error.HTTPError as e:
             raise CheckServiceError(self._explain(e)) from None
