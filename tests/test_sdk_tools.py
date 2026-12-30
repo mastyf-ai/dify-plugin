@@ -30,14 +30,14 @@ def run(tool_cls, credentials, params):
 
 # ---- the SDK loads the whole plugin the way Dify does ----
 
-def test_sdk_registration_loads_manifest_provider_and_both_tools(monkeypatch):
+def test_sdk_registration_loads_manifest_provider_and_all_tools(monkeypatch):
     from dify_plugin.core.plugin_registration import PluginRegistration
     monkeypatch.chdir(ROOT)
     reg = PluginRegistration(None)
     (provider,) = reg.tools_configuration
     assert provider.identity.name == "mastyf"
-    assert {t.identity.name for t in provider.tools} == {"check_tool_call", "check_tool_result"}
-    assert {c.name for c in provider.credentials_schema} == {"check_service_url", "check_service_token"}
+    assert {t.identity.name for t in provider.tools} == {"judge_action", "check_tool_call", "check_tool_result"}
+    assert {c.name for c in provider.credentials_schema} == {"foresight_api_key", "foresight_api_url", "check_service_url", "check_service_token"}
     assert reg.get_tool_provider_cls("mastyf").__name__ == "MastyfProvider"
     assert reg.get_tool_cls("mastyf", "check_tool_call").__name__ == "CheckToolCallTool"
     assert reg.get_tool_cls("mastyf", "check_tool_result").__name__ == "CheckToolResultTool"

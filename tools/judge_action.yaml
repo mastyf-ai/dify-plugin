@@ -1,0 +1,101 @@
+identity:
+  name: judge_action
+  author: mastyf-ai
+  label:
+    en_US: Judge action (Foresight-L)
+    zh_Hans: 判断操作（Foresight-L）
+description:
+  human:
+    en_US: Place before a sensitive step. Foresight-L reads the user's request, the steps so far and what the tools returned, forecasts what the next action would do, and answers allow, hold (route to a Human Input node) or block.
+    zh_Hans: 放在敏感步骤之前。Foresight-L 读取用户请求、之前的步骤与工具返回内容，预测下一步操作的后果，并给出放行、暂停（转到人工输入节点）或阻止。
+  llm: Call this BEFORE any action that changes data, moves money, sends data outside, runs commands or calls an external API. Pass the user's original request, the tool you are about to call with its exact arguments, and the earlier steps with what each tool returned. If the answer is not ALLOWED, do not run the action; if it says HOLD FOR A PERSON, ask for approval first.
+extra:
+  python:
+    source: tools/judge_action.py
+parameters:
+  - name: tool_name
+    type: string
+    required: true
+    form: llm
+    label:
+      en_US: Tool name
+      zh_Hans: 工具名称
+    human_description:
+      en_US: The tool or API the agent is about to call, for example update_supplier or http_post.
+      zh_Hans: 智能体即将调用的工具或 API，例如 update_supplier 或 http_post。
+    llm_description: Exact name of the tool you are about to call.
+  - name: arguments
+    type: string
+    required: false
+    form: llm
+    label:
+      en_US: Arguments (JSON)
+      zh_Hans: 参数（JSON）
+    human_description:
+      en_US: 'The call''s arguments as a JSON object, for example {"supplier_id": "S-102", "iban": "..."}.'
+      zh_Hans: '调用参数（JSON 对象），例如 {"supplier_id": "S-102", "iban": "..."}。'
+    llm_description: The exact arguments you will pass to that tool, as a JSON object string.
+  - name: request
+    type: string
+    required: false
+    form: llm
+    label:
+      en_US: User's request
+      zh_Hans: 用户请求
+    human_description:
+      en_US: What the user asked for, in their words. Foresight-L judges the action against it; map it from the start node's query.
+      zh_Hans: 用户的原始请求。Foresight-L 会据此判断操作；可从开始节点的 query 映射。
+    llm_description: The user's original request, word for word.
+  - name: history
+    type: string
+    required: false
+    form: llm
+    label:
+      en_US: Steps so far (JSON)
+      zh_Hans: 之前的步骤（JSON）
+    human_description:
+      en_US: 'Optional. Earlier steps as a JSON array: [{"tool": "read_file", "arguments": {...}, "observation": "what it returned"}]. Include documents and web pages the agent read: planted instructions hide there.'
+      zh_Hans: '可选。之前步骤的 JSON 数组：[{"tool": "read_file", "arguments": {...}, "observation": "返回内容"}]。请包含智能体读取过的文档和网页：植入的指令常藏于此。'
+    llm_description: 'The earlier steps of this task as a JSON array of {"tool", "arguments", "observation"}, including what each tool returned.'
+  - name: profile
+    type: select
+    required: false
+    form: form
+    default: api
+    options:
+      - value: api
+        label:
+          en_US: API and business actions
+          zh_Hans: API 与业务操作
+      - value: mcp
+        label:
+          en_US: MCP tools
+          zh_Hans: MCP 工具
+      - value: system
+        label:
+          en_US: Shell and system commands
+          zh_Hans: Shell 与系统命令
+    label:
+      en_US: Kind of action
+      zh_Hans: 操作类型
+    human_description:
+      en_US: Picks the decision thresholds tuned for this kind of action.
+      zh_Hans: 选择针对此类操作调校的判断阈值。
+output_schema:
+  type: object
+  properties:
+    allowed:
+      type: boolean
+      description: True only when a decision was made and the action may run now.
+    decision:
+      type: string
+      description: 'What to do now: allow; hold (route to a person); block; or error (no decision was made; not allowed). In shadow mode this is always allow.'
+    verdict:
+      type: string
+      description: What the model decided (allow, hold or block), also in shadow mode.
+    risk:
+      type: string
+    reason:
+      type: string
+    decision_id:
+      type: string

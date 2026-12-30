@@ -8,6 +8,8 @@ from tools._client import CheckClient, CheckServiceError
 
 
 def client_from(runtime_credentials: dict[str, Any]) -> CheckClient:
+    if not str(runtime_credentials.get("check_service_url") or "").strip():
+        raise CheckServiceError("No check service is configured for this plugin. Add its URL and token in the Mastyf plugin settings, or use Judge action (Foresight-L).")
     return CheckClient(runtime_credentials.get("check_service_url", ""), runtime_credentials.get("check_service_token", ""))
 
 
