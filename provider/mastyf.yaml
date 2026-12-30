@@ -5,17 +5,42 @@ identity:
     en_US: Mastyf
     zh_Hans: Mastyf
   description:
-    en_US: Policy checks for AI agent tool calls and tool results, run by your own Mastyf check service (free, open source).
-    zh_Hans: 针对 AI 智能体工具调用与工具结果的策略检查，由您自行部署的 Mastyf 检查服务执行（免费、开源）。
+    en_US: Judge AI agent actions before they run with Foresight-L (enter an API key), and/or check tool calls and results against your own rules on a self-hosted Mastyf check service (free, open source). Fill in either or both.
+    zh_Hans: 使用 Foresight-L（填写 API 密钥）在 AI 智能体操作执行前进行判断，和/或在自行部署的 Mastyf 检查服务（免费、开源）上用您自己的规则检查工具调用与结果。可填写其一或两者。
   icon: icon.png
   tags:
     - utilities
 credentials_for_provider:
+  foresight_api_key:
+    type: secret-input
+    required: false
+    label:
+      en_US: Foresight-L API key (for Judge action)
+      zh_Hans: Foresight-L API 密钥
+    placeholder:
+      en_US: fsk_...
+      zh_Hans: fsk_...
+    help:
+      en_US: Create a key at mastyf.ai (free plan, 1,000 decisions a month, no card). Workspaces start in shadow mode, where nothing is held or blocked until you switch to enforce.
+      zh_Hans: 在 mastyf.ai 创建密钥（免费套餐，每月 1,000 次判断，无需绑卡）。工作区默认处于影子模式，在切换为强制模式前不会拦截任何操作。
+    url: https://www.mastyf.ai/foresight#free
+  foresight_api_url:
+    type: text-input
+    required: false
+    label:
+      en_US: API URL (optional)
+      zh_Hans: API 地址（可选）
+    placeholder:
+      en_US: https://api.mastyf.ai
+      zh_Hans: https://api.mastyf.ai
+    help:
+      en_US: Leave empty for the shared API. Enterprise customers running Foresight-L in their own cloud enter that address here.
+      zh_Hans: 留空则使用共享 API。在自有云环境中部署 Foresight-L 的企业客户请在此填写其地址。
   check_service_url:
     type: text-input
-    required: true
+    required: false
     label:
-      en_US: Check service URL
+      en_US: Check service URL (self-hosted rules, optional)
       zh_Hans: 检查服务地址
     placeholder:
       en_US: https://checks.example.com  (or http://mastyf-check:4100 on a private network)
@@ -26,9 +51,9 @@ credentials_for_provider:
     url: https://github.com/mastyf-ai/dify-plugin#set-up-the-check-service
   check_service_token:
     type: secret-input
-    required: true
+    required: false
     label:
-      en_US: Check service token
+      en_US: Check service token (optional)
       zh_Hans: 检查服务令牌
     placeholder:
       en_US: The MASTYF_CHECK_TOKEN your service was started with (32+ characters)
@@ -41,5 +66,6 @@ extra:
   python:
     source: provider/mastyf.py
 tools:
+  - tools/judge_action.yaml
   - tools/check_tool_call.yaml
   - tools/check_tool_result.yaml

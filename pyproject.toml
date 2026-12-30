@@ -1,7 +1,7 @@
 [project]
 name = "mastyf-dify-plugin"
-version = "0.0.1"
-description = "Dify tool plugin: check AI agent tool calls and tool results with your own Mastyf check service."
+version = "0.1.0"
+description = "Dify tool plugin: judge AI agent actions with Mastyf Foresight-L, or check them with your own Mastyf check service."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

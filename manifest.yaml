@@ -1,4 +1,4 @@
-version: 0.0.1
+version: 0.1.0
 type: plugin
 author: mastyf-ai
 name: mastyf
@@ -6,8 +6,8 @@ label:
   en_US: Mastyf
   zh_Hans: Mastyf
 description:
-  en_US: Check an agent's tool calls before they run, and tool results before the model reads them, against your own Mastyf rules. Runs on your own check service; nothing is sent to Mastyf.
-  zh_Hans: 在工具调用执行前、以及模型读取工具结果前，用您自己的 Mastyf 规则进行检查。检查服务由您自行部署，任何数据都不会发送给 Mastyf。
+  en_US: Check an agent's actions before they run. Foresight-L, Mastyf's hosted model, judges each action from the request, the steps so far and the tool results, and answers allow, hold for a person, or block. Or check tool calls and results against your own rules on a self-hosted Mastyf check service, where nothing is sent to Mastyf.
+  zh_Hans: 在智能体操作执行前进行检查。Foresight-L（Mastyf 托管模型）依据用户请求、之前的步骤与工具结果判断每个操作：放行、交由人工审批或阻止。也可在自行部署的 Mastyf 检查服务上用您自己的规则检查工具调用与结果，此时任何数据都不会发送给 Mastyf。
 created_at: "2026-12-15T00:00:00Z"
 icon: icon.png
 resource:
@@ -27,7 +27,7 @@ tags:
   - utilities
   - agent
 meta:
-  version: 0.0.1
+  version: 0.1.0
   minimum_dify_version: 1.7.0
   arch:
     - amd64
