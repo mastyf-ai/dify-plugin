@@ -21,6 +21,9 @@ plugins:
   tools:
     - provider/mastyf.yaml
 privacy: PRIVACY.md
+network:
+  domains:
+    - api.mastyf.ai
 repo: https://github.com/mastyf-ai/dify-plugin
 contact: mastyf.support@gmail.com
 tags:

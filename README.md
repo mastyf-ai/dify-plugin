@@ -6,7 +6,7 @@ Check what your Dify agent is about to do before it happens. This plugin gives D
 
 | Tool | Use it | It answers |
 |---|---|---|
-| **Judge action (Foresight-L)** | before a sensitive step: payments, changes to records, data leaving, commands, external APIs | `allow`, `hold` (route to a person, e.g. a Human Input node) or `block`, with a plain-language reason |
+| **Judge action (Foresight-L)** | before a sensitive step: changes to records, data leaving, commands, external API calls | `allow`, `hold` (route to a person, e.g. a Human Input node) or `block`, with a plain-language reason |
 | **Check tool call** | before another tool runs | `allow` or `block` by your own rules: the call would read a credential file, send data out, inject a shell command, reach an internal address (SSRF) and so on |
 | **Check tool result** | before the model reads a tool's output | `allow`, `redact` (a secret is replaced, and you get the cleaned text) or `block` (for example a web page carrying hidden instructions) |
 
